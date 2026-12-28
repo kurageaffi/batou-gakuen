@@ -197,6 +197,10 @@
               全身イラスト・参照画像
             </label>
             <div class="flex items-center gap-2">
+              <button type="button" id="btnCropFullImage" class="hidden px-2.5 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 transition flex items-center gap-1.5" title="全身画像を切り抜き">
+                <i class="fa-solid fa-crop-simple text-crimson"></i>
+                <span>切り抜き</span>
+              </button>
               <label class="px-3 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer transition flex items-center gap-1.5">
                 <i class="fa-solid fa-upload"></i>
                 <span>画像を選択</span>
@@ -325,38 +329,65 @@
   <div id="cropModal" class="hidden fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-slateDark border border-zinc-700 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-bold text-white flex items-center gap-2">
+        <h3 id="cropModalTitle" class="text-base font-bold text-white flex items-center gap-2">
           <i class="fa-solid fa-crop-simple text-crimson"></i>
-          <span>顔アイコンを切り抜き</span>
+          <span>画像を切り抜き</span>
         </h3>
         <button type="button" id="btnCloseCropModal" class="w-8 h-8 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
 
-      <p class="text-xs text-zinc-400">ドラッグで位置を調整し、スライダーで拡大・縮小してください。</p>
+      <p class="text-xs text-zinc-400">赤枠をドラッグして位置を動かし、角のハンドルやスライダーで切り抜き範囲を自由に調整してください。</p>
 
+      <!-- 切り抜きキャンバス（画像全体を表示し、その上に手動の切り抜き枠を重ねる） -->
       <div class="flex justify-center">
-        <div id="cropViewport" class="relative w-64 h-64 rounded-2xl bg-obsidian border-2 border-crimson/80 overflow-hidden cursor-grab active:cursor-grabbing touch-none select-none">
-          <img id="cropSourceImage" src="" alt="切り抜き元画像" class="hidden pointer-events-none">
-          <div class="pointer-events-none absolute inset-0 border border-white/25 rounded-2xl"></div>
+        <div id="cropStage" class="relative w-full max-w-[320px] h-72 rounded-xl bg-obsidian border border-zinc-700 overflow-hidden select-none touch-none">
+          <img id="cropStageImage" src="" alt="切り抜き元画像" class="w-full h-full object-contain pointer-events-none">
+          <!-- 枠外の暗転オーバーレイ -->
+          <div id="cropMaskTop" class="absolute left-0 right-0 top-0 bg-black/65 pointer-events-none"></div>
+          <div id="cropMaskBottom" class="absolute left-0 right-0 bottom-0 bg-black/65 pointer-events-none"></div>
+          <div id="cropMaskLeft" class="absolute left-0 bg-black/65 pointer-events-none"></div>
+          <div id="cropMaskRight" class="absolute right-0 bg-black/65 pointer-events-none"></div>
+          <!-- 手動操作できる切り抜き枠 -->
+          <div id="cropBox" class="absolute border-2 border-crimson shadow-[0_0_0_1px_rgba(255,255,255,0.35)] cursor-move">
+            <!-- 3分割グリッド線 -->
+            <div class="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+              <div class="border-r border-b border-white/20"></div>
+              <div class="border-r border-b border-white/20"></div>
+              <div class="border-b border-white/20"></div>
+              <div class="border-r border-b border-white/20"></div>
+              <div class="border-r border-b border-white/20"></div>
+              <div class="border-b border-white/20"></div>
+              <div class="border-r border-white/20"></div>
+              <div class="border-r border-white/20"></div>
+              <div></div>
+            </div>
+            <!-- リサイズハンドル（右下） -->
+            <button type="button" id="cropResizeHandle" aria-label="切り抜き範囲を拡大縮小" class="absolute -right-2 -bottom-2 w-5 h-5 rounded-full bg-crimson border-2 border-white shadow cursor-nwse-resize"></button>
+          </div>
         </div>
       </div>
 
       <div class="space-y-1.5">
         <div class="flex items-center justify-between text-xs text-zinc-400">
-          <span>ズーム</span>
-          <span id="cropZoomLabel" class="font-mono text-zinc-200">100%</span>
+          <span>枠サイズ調整</span>
+          <span id="cropSizeLabel" class="font-mono text-zinc-200">100%</span>
         </div>
-        <input type="range" id="cropZoomRange" min="1" max="3" step="0.05" value="1" class="w-full accent-rose-500 cursor-pointer">
+        <input type="range" id="cropSizeRange" min="20" max="100" step="1" value="70" class="w-full accent-rose-500 cursor-pointer">
       </div>
 
-      <div class="flex justify-end gap-2 pt-1">
-        <button type="button" id="btnCancelCrop" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 transition">キャンセル</button>
-        <button type="button" id="btnApplyCrop" class="px-5 py-2 rounded-xl bg-crimson hover:bg-rose-500 text-xs font-bold text-white shadow-lg shadow-rose-900/40 transition flex items-center gap-1.5">
-          <i class="fa-solid fa-check"></i>
-          <span>切り抜いて適用</span>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button type="button" id="btnResetCropBox" class="px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-300 transition">
+          枠をリセット
         </button>
+        <div class="flex items-center gap-2">
+          <button type="button" id="btnCancelCrop" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 transition">キャンセル</button>
+          <button type="button" id="btnApplyCrop" class="px-5 py-2 rounded-xl bg-crimson hover:bg-rose-500 text-xs font-bold text-white shadow-lg shadow-rose-900/40 transition flex items-center gap-1.5">
+            <i class="fa-solid fa-check"></i>
+            <span>この範囲で切り抜き</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -629,17 +660,28 @@
     let tempImageData = '';
     let tempIconData = '';
     let confirmCallback = null;
-    let cropState = {
-      src: '',
-      imgWidth: 0,
-      imgHeight: 0,
-      scale: 1,
-      minScale: 1,
-      offsetX: 0,
-      offsetY: 0,
-      dragging: false,
-      lastX: 0,
-      lastY: 0
+    let cropMode = 'icon'; // 'icon' | 'full'
+    let cropBoxState = {
+      stageW: 320,
+      stageH: 288,
+      imgLeft: 0,
+      imgTop: 0,
+      imgW: 0,
+      imgH: 0,
+      natW: 0,
+      natH: 0,
+      x: 0,
+      y: 0,
+      w: 160,
+      h: 160,
+      aspectLock: true,
+      action: null, // 'move' | 'resize' | null
+      startX: 0,
+      startY: 0,
+      origX: 0,
+      origY: 0,
+      origW: 0,
+      origH: 0
     };
 
     const gridEl = document.getElementById('characterGrid');
@@ -734,98 +776,159 @@
       document.getElementById('confirmModal').classList.remove('hidden');
     }
 
-    function clampCropOffset() {
-      const viewportSize = 256;
-      const drawW = cropState.imgWidth * cropState.scale;
-      const drawH = cropState.imgHeight * cropState.scale;
-      const maxOffsetX = Math.max(0, (drawW - viewportSize) / 2);
-      const maxOffsetY = Math.max(0, (drawH - viewportSize) / 2);
-      cropState.offsetX = Math.min(maxOffsetX, Math.max(-maxOffsetX, cropState.offsetX));
-      cropState.offsetY = Math.min(maxOffsetY, Math.max(-maxOffsetY, cropState.offsetY));
+    function computeImageRectInStage(natW, natH, stageW, stageH) {
+      const imgAspect = natW / natH;
+      const stageAspect = stageW / stageH;
+      let imgW, imgH, imgLeft, imgTop;
+      if (imgAspect > stageAspect) {
+        imgW = stageW;
+        imgH = stageW / imgAspect;
+        imgLeft = 0;
+        imgTop = (stageH - imgH) / 2;
+      } else {
+        imgH = stageH;
+        imgW = stageH * imgAspect;
+        imgTop = 0;
+        imgLeft = (stageW - imgW) / 2;
+      }
+      return { imgLeft, imgTop, imgW, imgH };
     }
 
-    function renderCropTransform() {
-      const viewportSize = 256;
-      const cropImg = document.getElementById('cropSourceImage');
-      const drawW = cropState.imgWidth * cropState.scale;
-      const drawH = cropState.imgHeight * cropState.scale;
-      const left = (viewportSize - drawW) / 2 + cropState.offsetX;
-      const top = (viewportSize - drawH) / 2 + cropState.offsetY;
+    function renderCropBox() {
+      const box = document.getElementById('cropBox');
+      const { x, y, w, h, stageW, stageH } = cropBoxState;
+      box.style.left = `${x}px`;
+      box.style.top = `${y}px`;
+      box.style.width = `${w}px`;
+      box.style.height = `${h}px`;
 
-      cropImg.style.width = `${drawW}px`;
-      cropImg.style.height = `${drawH}px`;
-      cropImg.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      document.getElementById('cropMaskTop').style.height = `${Math.max(0, y)}px`;
+      document.getElementById('cropMaskBottom').style.height = `${Math.max(0, stageH - (y + h))}px`;
+      document.getElementById('cropMaskLeft').style.top = `${Math.max(0, y)}px`;
+      document.getElementById('cropMaskLeft').style.height = `${Math.max(0, h)}px`;
+      document.getElementById('cropMaskLeft').style.width = `${Math.max(0, x)}px`;
+      document.getElementById('cropMaskRight').style.top = `${Math.max(0, y)}px`;
+      document.getElementById('cropMaskRight').style.height = `${Math.max(0, h)}px`;
+      document.getElementById('cropMaskRight').style.width = `${Math.max(0, stageW - (x + w))}px`;
+
+      const baseSize = Math.min(cropBoxState.imgW, cropBoxState.imgH) || 1;
+      const pct = Math.round((Math.min(w, h) / baseSize) * 100);
+      document.getElementById('cropSizeLabel').textContent = `${pct}%`;
     }
 
-    function openCropModal(src) {
+    function resetCropBoxToDefault() {
+      const { imgLeft, imgTop, imgW, imgH, aspectLock } = cropBoxState;
+      if (aspectLock) {
+        const size = Math.min(imgW, imgH) * 0.75;
+        cropBoxState.w = size;
+        cropBoxState.h = size;
+        cropBoxState.x = imgLeft + (imgW - size) / 2;
+        cropBoxState.y = imgTop + (imgH - size) / 2;
+      } else {
+        cropBoxState.w = imgW * 0.85;
+        cropBoxState.h = imgH * 0.85;
+        cropBoxState.x = imgLeft + (imgW - cropBoxState.w) / 2;
+        cropBoxState.y = imgTop + (imgH - cropBoxState.h) / 2;
+      }
+      const slider = document.getElementById('cropSizeRange');
+      slider.value = String(Math.round((Math.min(cropBoxState.w, cropBoxState.h) / Math.min(imgW, imgH)) * 100));
+      renderCropBox();
+    }
+
+    function openCropModal(src, mode = 'icon') {
+      cropMode = mode;
+      const aspectLock = mode === 'icon';
+      document.getElementById('cropModalTitle').innerHTML = mode === 'icon'
+        ? '<i class="fa-solid fa-crop-simple text-crimson"></i><span>顔アイコンを切り抜き（正方形）</span>'
+        : '<i class="fa-solid fa-crop-simple text-crimson"></i><span>全身画像を切り抜き（自由枠）</span>';
+
+      const modal = document.getElementById('cropModal');
+      modal.classList.remove('hidden');
+
+      const stage = document.getElementById('cropStage');
+      const rect = stage.getBoundingClientRect();
+      const stageW = rect.width || 320;
+      const stageH = rect.height || 288;
+
       const img = new Image();
       img.onload = () => {
-        const viewportSize = 256;
-        const coverScale = Math.max(viewportSize / img.width, viewportSize / img.height);
-        cropState = {
-          src,
-          imgWidth: img.width,
-          imgHeight: img.height,
-          scale: coverScale,
-          minScale: coverScale,
-          offsetX: 0,
-          offsetY: 0,
-          dragging: false,
-          lastX: 0,
-          lastY: 0
+        const placed = computeImageRectInStage(img.width, img.height, stageW, stageH);
+        cropBoxState = {
+          stageW,
+          stageH,
+          ...placed,
+          natW: img.width,
+          natH: img.height,
+          x: placed.imgLeft,
+          y: placed.imgTop,
+          w: placed.imgW,
+          h: placed.imgH,
+          aspectLock,
+          action: null,
+          startX: 0,
+          startY: 0,
+          origX: 0,
+          origY: 0,
+          origW: 0,
+          origH: 0,
+          src
         };
 
-        const zoomRange = document.getElementById('cropZoomRange');
-        zoomRange.min = String(coverScale);
-        zoomRange.max = String(coverScale * 3);
-        zoomRange.step = String(coverScale * 0.05);
-        zoomRange.value = String(coverScale);
-        document.getElementById('cropZoomLabel').textContent = '100%';
-
-        const cropImg = document.getElementById('cropSourceImage');
-        cropImg.src = src;
-        cropImg.classList.remove('hidden');
-        renderCropTransform();
-
-        document.getElementById('cropModal').classList.remove('hidden');
+        const stageImg = document.getElementById('cropStageImage');
+        stageImg.src = src;
+        resetCropBoxToDefault();
       };
       img.onerror = () => {
         showToast('画像の読み込みに失敗しました。', 'error');
+        modal.classList.add('hidden');
       };
       img.src = src;
     }
 
     function closeCropModal() {
       document.getElementById('cropModal').classList.add('hidden');
-      cropState.dragging = false;
+      cropBoxState.action = null;
     }
 
     function applyCropIcon() {
-      const viewportSize = 256;
-      const outputSize = 320;
-      const canvas = document.createElement('canvas');
-      canvas.width = outputSize;
-      canvas.height = outputSize;
-      const ctx = canvas.getContext('2d');
+      const { imgLeft, imgTop, imgW, imgH, natW, natH, x, y, w, h, src } = cropBoxState;
+      if (!src || !imgW || !imgH) return;
 
+      const scaleX = natW / imgW;
+      const scaleY = natH / imgH;
+      const sx = Math.max(0, (x - imgLeft) * scaleX);
+      const sy = Math.max(0, (y - imgTop) * scaleY);
+      const sw = Math.max(1, Math.min(natW - sx, w * scaleX));
+      const sh = Math.max(1, Math.min(natH - sy, h * scaleY));
+
+      const canvas = document.createElement('canvas');
+      if (cropMode === 'icon') {
+        canvas.width = 320;
+        canvas.height = 320;
+      } else {
+        const maxOut = 900;
+        const ratio = Math.min(1, maxOut / Math.max(sw, sh));
+        canvas.width = Math.max(1, Math.round(sw * ratio));
+        canvas.height = Math.max(1, Math.round(sh * ratio));
+      }
+
+      const ctx = canvas.getContext('2d');
       const img = new Image();
       img.onload = () => {
-        const drawW = cropState.imgWidth * cropState.scale;
-        const drawH = cropState.imgHeight * cropState.scale;
-        const left = (viewportSize - drawW) / 2 + cropState.offsetX;
-        const top = (viewportSize - drawH) / 2 + cropState.offsetY;
-        const ratio = outputSize / viewportSize;
-
-        ctx.fillStyle = '#0b0b0f';
-        ctx.fillRect(0, 0, outputSize, outputSize);
-        ctx.drawImage(img, left * ratio, top * ratio, drawW * ratio, drawH * ratio);
-
-        tempIconData = canvas.toDataURL('image/jpeg', 0.9);
-        updateIconPreview(tempIconData);
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+        const resultData = canvas.toDataURL('image/jpeg', 0.9);
+        if (cropMode === 'icon') {
+          tempIconData = resultData;
+          updateIconPreview(tempIconData);
+          showToast('顔アイコンを切り抜きました！「変更を保存」で確定します。');
+        } else {
+          tempImageData = resultData;
+          updateImagePreview(tempImageData);
+          showToast('全身画像を切り抜きました！「変更を保存」で確定します。');
+        }
         closeCropModal();
-        showToast('顔アイコンを切り抜きました！「変更を保存」で確定します。');
       };
-      img.src = cropState.src;
+      img.src = src;
     }
 
     function gradeOrder(grade) {
@@ -941,17 +1044,20 @@
       const img = document.getElementById('editImagePreview');
       const placeholder = document.getElementById('editImagePlaceholder');
       const removeBtn = document.getElementById('btnRemoveImage');
+      const cropBtn = document.getElementById('btnCropFullImage');
 
       if (src) {
         img.src = src;
         img.classList.remove('hidden');
         placeholder.classList.add('hidden');
         removeBtn.classList.remove('hidden');
+        cropBtn.classList.remove('hidden');
       } else {
         img.src = '';
         img.classList.add('hidden');
         placeholder.classList.remove('hidden');
         removeBtn.classList.add('hidden');
+        cropBtn.classList.add('hidden');
       }
     }
 
@@ -1184,43 +1290,98 @@
         }
         const reader = new FileReader();
         reader.onload = (ev) => {
-          openCropModal(ev.target.result);
+          openCropModal(ev.target.result, 'icon');
         };
         reader.readAsDataURL(file);
         e.target.value = '';
       });
 
-      const cropViewport = document.getElementById('cropViewport');
-      cropViewport.addEventListener('pointerdown', (e) => {
-        cropState.dragging = true;
-        cropState.lastX = e.clientX;
-        cropState.lastY = e.clientY;
-        cropViewport.setPointerCapture(e.pointerId);
-      });
-      cropViewport.addEventListener('pointermove', (e) => {
-        if (!cropState.dragging) return;
-        cropState.offsetX += e.clientX - cropState.lastX;
-        cropState.offsetY += e.clientY - cropState.lastY;
-        cropState.lastX = e.clientX;
-        cropState.lastY = e.clientY;
-        clampCropOffset();
-        renderCropTransform();
-      });
-      cropViewport.addEventListener('pointerup', () => {
-        cropState.dragging = false;
-      });
-      cropViewport.addEventListener('pointercancel', () => {
-        cropState.dragging = false;
+      document.getElementById('btnCropFullImage').addEventListener('click', () => {
+        if (!tempImageData) return;
+        openCropModal(tempImageData, 'full');
       });
 
-      document.getElementById('cropZoomRange').addEventListener('input', (e) => {
-        cropState.scale = Number(e.target.value);
-        clampCropOffset();
-        renderCropTransform();
-        const pct = Math.round((cropState.scale / cropState.minScale) * 100);
-        document.getElementById('cropZoomLabel').textContent = `${pct}%`;
+      const cropBoxEl = document.getElementById('cropBox');
+      const cropResizeHandle = document.getElementById('cropResizeHandle');
+
+      cropBoxEl.addEventListener('pointerdown', (e) => {
+        if (e.target === cropResizeHandle) return;
+        e.stopPropagation();
+        cropBoxState.action = 'move';
+        cropBoxState.startX = e.clientX;
+        cropBoxState.startY = e.clientY;
+        cropBoxState.origX = cropBoxState.x;
+        cropBoxState.origY = cropBoxState.y;
+        cropBoxEl.setPointerCapture(e.pointerId);
       });
 
+      cropResizeHandle.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        cropBoxState.action = 'resize';
+        cropBoxState.startX = e.clientX;
+        cropBoxState.startY = e.clientY;
+        cropBoxState.origW = cropBoxState.w;
+        cropBoxState.origH = cropBoxState.h;
+        cropResizeHandle.setPointerCapture(e.pointerId);
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!cropBoxState.action) return;
+        const dx = e.clientX - cropBoxState.startX;
+        const dy = e.clientY - cropBoxState.startY;
+        const { imgLeft, imgTop, imgW, imgH, aspectLock } = cropBoxState;
+
+        if (cropBoxState.action === 'move') {
+          const maxX = imgLeft + imgW - cropBoxState.w;
+          const maxY = imgTop + imgH - cropBoxState.h;
+          cropBoxState.x = Math.min(maxX, Math.max(imgLeft, cropBoxState.origX + dx));
+          cropBoxState.y = Math.min(maxY, Math.max(imgTop, cropBoxState.origY + dy));
+          renderCropBox();
+        } else if (cropBoxState.action === 'resize') {
+          const minSize = 48;
+          if (aspectLock) {
+            const delta = Math.max(dx, dy);
+            const maxSize = Math.min(imgLeft + imgW - cropBoxState.x, imgTop + imgH - cropBoxState.y);
+            const nextSize = Math.min(maxSize, Math.max(minSize, cropBoxState.origW + delta));
+            cropBoxState.w = nextSize;
+            cropBoxState.h = nextSize;
+          } else {
+            const maxW = imgLeft + imgW - cropBoxState.x;
+            const maxH = imgTop + imgH - cropBoxState.y;
+            cropBoxState.w = Math.min(maxW, Math.max(minSize, cropBoxState.origW + dx));
+            cropBoxState.h = Math.min(maxH, Math.max(minSize, cropBoxState.origH + dy));
+          }
+          renderCropBox();
+        }
+      });
+
+      window.addEventListener('pointerup', () => {
+        cropBoxState.action = null;
+      });
+      window.addEventListener('pointercancel', () => {
+        cropBoxState.action = null;
+      });
+
+      document.getElementById('cropSizeRange').addEventListener('input', (e) => {
+        const pct = Number(e.target.value) / 100;
+        const { imgLeft, imgTop, imgW, imgH, aspectLock } = cropBoxState;
+        const centerX = cropBoxState.x + cropBoxState.w / 2;
+        const centerY = cropBoxState.y + cropBoxState.h / 2;
+
+        if (aspectLock) {
+          const size = Math.max(48, Math.min(imgW, imgH) * pct);
+          cropBoxState.w = size;
+          cropBoxState.h = size;
+        } else {
+          cropBoxState.w = Math.max(48, imgW * pct);
+          cropBoxState.h = Math.max(48, imgH * pct);
+        }
+        cropBoxState.x = Math.min(imgLeft + imgW - cropBoxState.w, Math.max(imgLeft, centerX - cropBoxState.w / 2));
+        cropBoxState.y = Math.min(imgTop + imgH - cropBoxState.h, Math.max(imgTop, centerY - cropBoxState.h / 2));
+        renderCropBox();
+      });
+
+      document.getElementById('btnResetCropBox').addEventListener('click', resetCropBoxToDefault);
       document.getElementById('btnCloseCropModal').addEventListener('click', closeCropModal);
       document.getElementById('btnCancelCrop').addEventListener('click', closeCropModal);
       document.getElementById('btnApplyCrop').addEventListener('click', applyCropIcon);
