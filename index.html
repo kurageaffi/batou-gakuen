@@ -1339,17 +1339,44 @@
           renderCropBox();
         } else if (cropBoxState.action === 'resize') {
           const minSize = 48;
+          const aspect = cropBoxState.origW / Math.max(1, cropBoxState.origH);
+          const maxW = imgLeft + imgW - cropBoxState.x;
+          const maxH = imgTop + imgH - cropBoxState.y;
+
           if (aspectLock) {
             const delta = Math.max(dx, dy);
-            const maxSize = Math.min(imgLeft + imgW - cropBoxState.x, imgTop + imgH - cropBoxState.y);
+            const maxSize = Math.min(maxW, maxH);
             const nextSize = Math.min(maxSize, Math.max(minSize, cropBoxState.origW + delta));
             cropBoxState.w = nextSize;
             cropBoxState.h = nextSize;
           } else {
-            const maxW = imgLeft + imgW - cropBoxState.x;
-            const maxH = imgTop + imgH - cropBoxState.y;
-            cropBoxState.w = Math.min(maxW, Math.max(minSize, cropBoxState.origW + dx));
-            cropBoxState.h = Math.min(maxH, Math.max(minSize, cropBoxState.origH + dy));
+            // 横方向・縦方向どちらのドラッグでも縦横比（origW : origH）を維持して拡縮
+            const scaleByW = (cropBoxState.origW + dx) / Math.max(1, cropBoxState.origW);
+            const scaleByH = (cropBoxState.origH + dy) / Math.max(1, cropBoxState.origH);
+            const scale = Math.abs(dx) >= Math.abs(dy) ? scaleByW : scaleByH;
+
+            let nextW = cropBoxState.origW * scale;
+            let nextH = nextW / aspect;
+
+            if (nextW < minSize) {
+              nextW = minSize;
+              nextH = nextW / aspect;
+            }
+            if (nextH < minSize) {
+              nextH = minSize;
+              nextW = nextH * aspect;
+            }
+            if (nextW > maxW) {
+              nextW = maxW;
+              nextH = nextW / aspect;
+            }
+            if (nextH > maxH) {
+              nextH = maxH;
+              nextW = nextH * aspect;
+            }
+
+            cropBoxState.w = nextW;
+            cropBoxState.h = nextH;
           }
           renderCropBox();
         }
