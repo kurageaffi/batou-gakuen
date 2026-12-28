@@ -1,0 +1,2071 @@
+<!DOCTYPE html>
+<html lang="ja"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>罵倒学園 キャラクタープロファイル管理</title>
+  <!-- スマホのホーム画面に追加したときにアプリ風に全画面表示するための設定 -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="罵倒学園">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#0b0b0f">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+JP:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            obsidian: '#0b0b0f',
+            slateDark: '#16161d',
+            crimson: '#e11d48',
+          },
+          fontFamily: {
+            sans: ['"Noto Sans JP"', '"Inter"', 'sans-serif'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #0b0b0f;
+      color: #f4f4f5;
+      font-family: 'Noto Sans JP', 'Inter', sans-serif;
+    }
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #121218;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #2f2f3c;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #e11d48;
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:"Noto Sans JP", "Inter", sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.bottom-5{bottom:1.25rem}.left-3\.5{left:0.875rem}.right-0{right:0px}.right-5{right:1.25rem}.top-0{top:0px}.top-1\/2{top:50%}.z-30{z-index:30}.z-40{z-index:40}.z-50{z-index:50}.z-\[60\]{z-index:60}.z-\[70\]{z-index:70}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-6{margin-bottom:1.5rem}.ml-1{margin-left:0.25rem}.ml-auto{margin-left:auto}.mt-3{margin-top:0.75rem}.mr-1{margin-right:0.25rem}.line-clamp-3{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-14{height:3.5rem}.h-16{height:4rem}.h-3{height:0.75rem}.h-52{height:13rem}.h-8{height:2rem}.h-9{height:2.25rem}.h-full{height:100%}.h-2\.5{height:0.625rem}.min-h-screen{min-height:100vh}.w-10{width:2.5rem}.w-14{width:3.5rem}.w-16{width:4rem}.w-3{width:0.75rem}.w-8{width:2rem}.w-9{width:2.25rem}.w-full{width:100%}.w-2\.5{width:0.625rem}.min-w-0{min-width:0px}.max-w-7xl{max-width:80rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.max-w-xl{max-width:36rem}.max-w-\[140px\]{max-width:140px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-y-1\/2{--tw-translate-y:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.translate-x-full{--tw-translate-x:100%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.translate-y-4{--tw-translate-y:1rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.translate-y-0{--tw-translate-y:0px;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.items-stretch{align-items:stretch}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-3\.5{gap:0.875rem}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.rounded-md{border-radius:0.375rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-l{border-left-width:1px}.border-t{border-top-width:1px}.border-dashed{border-style:dashed}.border-rose-800\/60{border-color:rgb(159 18 57 / 0.6)}.border-zinc-700{--tw-border-opacity:1;border-color:rgb(63 63 70 / var(--tw-border-opacity, 1))}.border-zinc-700\/80{border-color:rgb(63 63 70 / 0.8)}.border-zinc-800{--tw-border-opacity:1;border-color:rgb(39 39 42 / var(--tw-border-opacity, 1))}.border-zinc-800\/60{border-color:rgb(39 39 42 / 0.6)}.border-zinc-800\/80{border-color:rgb(39 39 42 / 0.8)}.border-emerald-800\/60{border-color:rgb(6 95 70 / 0.6)}.border-purple-800\/60{border-color:rgb(107 33 168 / 0.6)}.border-sky-800\/60{border-color:rgb(7 89 133 / 0.6)}.border-zinc-800\/70{border-color:rgb(39 39 42 / 0.7)}.bg-black\/70{background-color:rgb(0 0 0 / 0.7)}.bg-black\/75{background-color:rgb(0 0 0 / 0.75)}.bg-crimson{--tw-bg-opacity:1;background-color:rgb(225 29 72 / var(--tw-bg-opacity, 1))}.bg-obsidian{--tw-bg-opacity:1;background-color:rgb(11 11 15 / var(--tw-bg-opacity, 1))}.bg-obsidian\/60{background-color:rgb(11 11 15 / 0.6)}.bg-obsidian\/70{background-color:rgb(11 11 15 / 0.7)}.bg-obsidian\/80{background-color:rgb(11 11 15 / 0.8)}.bg-obsidian\/90{background-color:rgb(11 11 15 / 0.9)}.bg-rose-950\/50{background-color:rgb(76 5 25 / 0.5)}.bg-slateDark{--tw-bg-opacity:1;background-color:rgb(22 22 29 / var(--tw-bg-opacity, 1))}.bg-slateDark\/70{background-color:rgb(22 22 29 / 0.7)}.bg-zinc-800{--tw-bg-opacity:1;background-color:rgb(39 39 42 / var(--tw-bg-opacity, 1))}.bg-zinc-900{--tw-bg-opacity:1;background-color:rgb(24 24 27 / var(--tw-bg-opacity, 1))}.bg-emerald-950\/70{background-color:rgb(2 44 34 / 0.7)}.bg-purple-950\/70{background-color:rgb(59 7 100 / 0.7)}.bg-sky-950\/70{background-color:rgb(8 47 73 / 0.7)}.bg-gradient-to-br{background-image:linear-gradient(to bottom right, var(--tw-gradient-stops))}.from-crimson{--tw-gradient-from:#e11d48 var(--tw-gradient-from-position);--tw-gradient-to:rgb(225 29 72 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.to-rose-900{--tw-gradient-to:#881337 var(--tw-gradient-to-position)}.object-contain{object-fit:contain}.object-cover{object-fit:cover}.p-1{padding:0.25rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-20{padding-top:5rem;padding-bottom:5rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.pb-4{padding-bottom:1rem}.pl-10{padding-left:2.5rem}.pr-4{padding-right:1rem}.pt-3{padding-top:0.75rem}.pt-2{padding-top:0.5rem}.text-center{text-align:center}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[9px\]{font-size:9px}.font-black{font-weight:900}.font-bold{font-weight:700}.font-medium{font-weight:500}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-tight{line-height:1.25}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.text-crimson{--tw-text-opacity:1;color:rgb(225 29 72 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-rose-300{--tw-text-opacity:1;color:rgb(253 164 175 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-zinc-100{--tw-text-opacity:1;color:rgb(244 244 245 / var(--tw-text-opacity, 1))}.text-zinc-200{--tw-text-opacity:1;color:rgb(228 228 231 / var(--tw-text-opacity, 1))}.text-zinc-300{--tw-text-opacity:1;color:rgb(212 212 216 / var(--tw-text-opacity, 1))}.text-zinc-400{--tw-text-opacity:1;color:rgb(161 161 170 / var(--tw-text-opacity, 1))}.text-zinc-500{--tw-text-opacity:1;color:rgb(113 113 122 / var(--tw-text-opacity, 1))}.text-zinc-600{--tw-text-opacity:1;color:rgb(82 82 91 / var(--tw-text-opacity, 1))}.text-zinc-700{--tw-text-opacity:1;color:rgb(63 63 70 / var(--tw-text-opacity, 1))}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-purple-300{--tw-text-opacity:1;color:rgb(216 180 254 / var(--tw-text-opacity, 1))}.text-sky-300{--tw-text-opacity:1;color:rgb(125 211 252 / var(--tw-text-opacity, 1))}.text-white\/90{color:rgb(255 255 255 / 0.9)}.placeholder-zinc-500::placeholder{--tw-placeholder-opacity:1;color:rgb(113 113 122 / var(--tw-placeholder-opacity, 1))}.opacity-0{opacity:0}.opacity-100{opacity:1}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-rose-900\/40{--tw-shadow-color:rgb(136 19 55 / 0.4);--tw-shadow:var(--tw-shadow-colored)}.shadow-rose-950\/50{--tw-shadow-color:rgb(76 5 25 / 0.5);--tw-shadow:var(--tw-shadow-colored)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-opacity{transition-property:opacity;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-300{transition-duration:300ms}.duration-200{transition-duration:200ms}.hover\:border-rose-800\/60:hover{border-color:rgb(159 18 57 / 0.6)}.hover\:border-zinc-600:hover{--tw-border-opacity:1;border-color:rgb(82 82 91 / var(--tw-border-opacity, 1))}.hover\:bg-rose-500:hover{--tw-bg-opacity:1;background-color:rgb(244 63 94 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-900\/60:hover{background-color:rgb(136 19 55 / 0.6)}.hover\:bg-rose-900\/70:hover{background-color:rgb(136 19 55 / 0.7)}.hover\:bg-rose-950\/50:hover{background-color:rgb(76 5 25 / 0.5)}.hover\:bg-zinc-700:hover{--tw-bg-opacity:1;background-color:rgb(63 63 70 / var(--tw-bg-opacity, 1))}.hover\:bg-zinc-800:hover{--tw-bg-opacity:1;background-color:rgb(39 39 42 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#1c1c26\]:hover{--tw-bg-opacity:1;background-color:rgb(28 28 38 / var(--tw-bg-opacity, 1))}.hover\:text-rose-300:hover{--tw-text-opacity:1;color:rgb(253 164 175 / var(--tw-text-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:shadow-xl:hover{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.focus\:border-crimson:focus{--tw-border-opacity:1;border-color:rgb(225 29 72 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.group:hover .group-hover\:text-crimson{--tw-text-opacity:1;color:rgb(225 29 72 / var(--tw-text-opacity, 1))}.group:hover .group-hover\:text-rose-200{--tw-text-opacity:1;color:rgb(254 205 211 / var(--tw-text-opacity, 1))}@media (min-width: 640px){.sm\:inline{display:inline}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:gap-5{gap:1.25rem}.sm\:p-5{padding:1.25rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xs{font-size:0.75rem;line-height:1rem}}@media (min-width: 768px){.md\:flex-row{flex-direction:row}.md\:items-center{align-items:center}}@media (min-width: 1024px){.lg\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.lg\:px-8{padding-left:2rem;padding-right:2rem}}</style></head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ヘッダー -->
+  <header class="sticky top-0 z-30 bg-obsidian/90 backdrop-blur-md border-b border-zinc-800/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-crimson to-rose-900 flex items-center justify-center shadow-lg shadow-rose-950/50">
+          <i class="fa-solid fa-book-skull text-white text-sm"></i>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-black tracking-wide text-white leading-tight">罵倒学園</h1>
+          <p class="text-[10px] sm:text-xs text-zinc-400 font-medium tracking-wider uppercase">Character Profile Studio</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="btnExport" type="button" class="px-3 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 transition flex items-center gap-1.5" title="JSONで書き出し">
+          <i class="fa-solid fa-download text-zinc-400"></i>
+          <span class="hidden sm:inline">書き出し</span>
+        </button>
+        <label class="px-3 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 transition flex items-center gap-1.5 cursor-pointer" title="JSONを読み込み">
+          <i class="fa-solid fa-upload text-zinc-400"></i>
+          <span class="hidden sm:inline">読み込み</span>
+          <input type="file" id="inputImport" accept=".json" class="hidden">
+        </label>
+        <button id="btnReset" type="button" class="px-3 py-1.5 rounded-lg bg-slateDark hover:bg-rose-950/50 border border-zinc-700/80 hover:border-rose-800/60 text-xs font-medium text-zinc-300 hover:text-rose-300 transition flex items-center gap-1.5" title="初期データにリセット">
+          <i class="fa-solid fa-rotate-left"></i>
+          <span class="hidden sm:inline">初期化</span>
+        </button>
+        <button id="btnCopyHtml" type="button" class="px-3 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-800 border border-zinc-700/80 text-xs font-medium text-zinc-200 transition flex items-center gap-1.5" title="HTMLコードをコピー">
+          <i class="fa-regular fa-copy text-zinc-400"></i>
+          <span class="hidden sm:inline">HTMLコピー</span>
+        </button>
+        <button id="btnAddChar" type="button" class="ml-1 px-3.5 py-1.5 rounded-lg bg-crimson hover:bg-rose-500 text-white text-xs sm:text-sm font-bold shadow-lg shadow-rose-900/40 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-plus"></i>
+          <span>新規追加</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <!-- フィルター＆検索バー -->
+    <section class="mb-6 bg-slateDark/70 border border-zinc-800/80 rounded-2xl p-4 flex flex-col gap-4">
+      <div class="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+        <!-- 検索 -->
+        <div class="relative flex-1 max-w-md">
+          <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500 text-sm"></i>
+          <input type="text" id="searchInput" placeholder="名前・よみがな・役職・特徴で検索..." class="w-full pl-10 pr-4 py-2 rounded-xl bg-obsidian border border-zinc-800 focus:border-crimson focus:outline-none text-sm text-zinc-100 placeholder-zinc-500 transition">
+        </div>
+
+        <!-- 学年フィルター & ソート -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center bg-obsidian border border-zinc-800 rounded-xl p-1 gap-1" id="gradeFilterGroup">
+            <button type="button" data-grade="all" class="grade-filter-btn px-3 py-1 rounded-lg text-xs font-bold transition bg-crimson text-white">すべて</button>
+            <button type="button" data-grade="一年生" class="grade-filter-btn px-3 py-1 rounded-lg text-xs font-medium text-zinc-400 hover:text-white transition">1年</button>
+            <button type="button" data-grade="二年生" class="grade-filter-btn px-3 py-1 rounded-lg text-xs font-medium text-zinc-400 hover:text-white transition">2年</button>
+            <button type="button" data-grade="三年生" class="grade-filter-btn px-3 py-1 rounded-lg text-xs font-medium text-zinc-400 hover:text-white transition">3年</button>
+          </div>
+
+          <select id="sortSelect" class="px-3 py-2 rounded-xl bg-obsidian border border-zinc-800 focus:border-crimson focus:outline-none text-xs font-medium text-zinc-200">
+            <option value="gradeDesc">学年順（降順）</option>
+            <option value="gradeAsc">学年順（昇順）</option>
+            <option value="rankAsc">順位順（昇順）</option>
+            <option value="rankDesc">順位順（降順）</option>
+            <option value="nameAsc">名前順（昇順）</option>
+            <option value="nameDesc">名前順（降順）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between text-xs border-t border-zinc-800/60 pt-3">
+        <p class="text-zinc-400">
+          表示中: <span id="visibleCount" class="font-bold text-white">7</span> / <span id="totalCount" class="font-bold text-zinc-300">7</span> 名
+        </p>
+        <div class="flex items-center gap-1.5 text-zinc-500">
+          <i id="syncIcon" class="fa-solid fa-hard-drive text-emerald-400"></i>
+          <span id="saveStatus">自動保存済み (14:35:19)</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- キャラクターカードグリッド -->
+    <section id="characterGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          <article data-id="char-1" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              <div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, #e11d4833, #e11d4888);">
+               赤
+             </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold bg-purple-950/70 text-purple-300 border-purple-800/60">
+                    三年生
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>1位（入学から一度も譲らず）
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">赤嶺 寧夏</h3>
+                <p class="text-[11px] text-zinc-400 truncate">あかみね ねいか</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">勉学部 名誉部長</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              腰まで伸びたポニーテールと豊満なボディが特徴。
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: #e11d48;"></span>
+                <span class="text-[10px] font-mono text-zinc-500">#e11d48</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        
+          <article data-id="char-2" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              <div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, #4ab09c33, #4ab09c88);">
+               屋
+             </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold bg-purple-950/70 text-purple-300 border-purple-800/60">
+                    三年生
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>5位
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">屋良 志月</h3>
+                <p class="text-[11px] text-zinc-400 truncate">やら しづき</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">勉学部 副部長</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              短い黒髪（ネイビーブラック #3d424e）から覗く耳に毎日形の違うピアス。シャツのボタンを上から二つ外し、上着を腰に巻き付けながら袖をまくって着崩している。半眼に細められた目つきで、冷たいというよりも怖いという印象を抱かせる女傑。
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: #4ab09c;"></span>
+                <span class="text-[10px] font-mono text-zinc-500">#4ab09c</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        
+          <article data-id="char-3" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              <div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, #0ea5e933, #0ea5e988);">
+               仙
+             </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold bg-sky-950/70 text-sky-300 border-sky-800/60">
+                    二年生
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>7位
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">仙波 麻衣</h3>
+                <p class="text-[11px] text-zinc-400 truncate">せんば まい</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">未設定</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              銀のメッシュが入ったロングヘアだが、髪を染めているのに軽いという感じはなく明るい印象。いつも右手首に複数のミサンガをつけている。
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: #0ea5e9;"></span>
+                <span class="text-[10px] font-mono text-zinc-500">#0ea5e9</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        
+          <article data-id="char-4" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              <div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, #2563eb33, #2563eb88);">
+               文
+             </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold bg-sky-950/70 text-sky-300 border-sky-800/60">
+                    二年生
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>3位
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">文月 夕</h3>
+                <p class="text-[11px] text-zinc-400 truncate">ふみつき ゆう</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">未設定</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              黒髪のセミロング（日によって三つ編みにすることも）。いつも青いイヤホンで音楽を聴いている。本を読む時だけ伊達メガネを掛ける。
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: #2563eb;"></span>
+                <span class="text-[10px] font-mono text-zinc-500">#2563eb</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        
+          <article data-id="char-7" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              <div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, #64748b33, #64748b88);">
+               御
+             </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold bg-sky-950/70 text-sky-300 border-sky-800/60">
+                    二年生
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>352位 / 400人
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">御厨 燦太</h3>
+                <p class="text-[11px] text-zinc-400 truncate">みくりや さんた</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">主人公</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              外見は大目に見ても中の下。学年が上がってから眼鏡をコンタクトに変え、髪も染めてセットするようになって良く言って中の上程度。
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: #64748b;"></span>
+                <span class="text-[10px] font-mono text-zinc-500">#64748b</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        
+          <article data-id="char-5" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              <div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, #eab30833, #eab30888);">
+               初
+             </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold bg-emerald-950/70 text-emerald-300 border-emerald-800/60">
+                    一年生
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>9位
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">初見 雛</h3>
+                <p class="text-[11px] text-zinc-400 truncate">はつみ ひな</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">未設定</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              肩越しまで伸びた薄い金色（本人いわくオリーブアッシュ）の髪に緩いパーマを掛けている小動物系女子。髪型は気分でちょくちょく変える。
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: #eab308;"></span>
+                <span class="text-[10px] font-mono text-zinc-500">#eab308</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        
+          <article data-id="char-6" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              <div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, #f472b633, #f472b688);">
+               加
+             </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold bg-emerald-950/70 text-emerald-300 border-emerald-800/60">
+                    一年生
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>2位
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">加賀見 美心</h3>
+                <p class="text-[11px] text-zinc-400 truncate">かがみ みここ</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">未設定</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              胸辺りまで届いているブラウンの髪を縦ロールに巻いている。いかにも世間知らずのお嬢様然とした雰囲気。
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: #f472b6;"></span>
+                <span class="text-[10px] font-mono text-zinc-500">#f472b6</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        </section>
+
+    <!-- 該当なし表示 -->
+    <div id="emptyState" class="hidden py-20 text-center">
+      <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-slateDark border border-zinc-800 flex items-center justify-center text-zinc-600 text-2xl">
+        <i class="fa-regular fa-face-meh"></i>
+      </div>
+      <p class="text-zinc-300 font-bold mb-1">該当するキャラクターが見つかりません</p>
+      <p class="text-xs text-zinc-500">検索条件や学年フィルターを変更してみてください。</p>
+    </div>
+  </main>
+
+  <!-- 詳細編集ドロワー -->
+  <div id="drawerBackdrop" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm transition-opacity"></div>
+  <aside id="detailDrawer" class="fixed top-0 right-0 z-50 h-full w-full max-w-xl bg-slateDark border-l border-zinc-800 shadow-2xl transform translate-x-full transition-transform duration-300 flex flex-col">
+    <!-- ドロワーヘッダー -->
+    <div class="px-5 py-4 border-b border-zinc-800 flex items-center justify-between bg-obsidian/60">
+      <div class="flex items-center gap-2.5">
+        <span id="drawerColorDot" class="w-3 h-3 rounded-full bg-crimson"></span>
+        <h2 class="text-base font-bold text-white">キャラクタープロファイル編集</h2>
+      </div>
+      <button type="button" id="btnCloseDrawer" class="w-8 h-8 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition">
+        <i class="fa-solid fa-xmark text-lg"></i>
+      </button>
+    </div>
+
+    <!-- ドロワー本文（フォーム） -->
+    <div class="flex-1 overflow-y-auto p-5 space-y-5">
+      <!-- ラフ・参照画像セクション -->
+      <div class="bg-obsidian/70 border border-zinc-800 rounded-xl p-4 space-y-4">
+        <!-- 顔アイコン（一覧用） -->
+        <div class="flex items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
+          <div class="flex items-center gap-3">
+            <div class="w-14 h-14 rounded-xl bg-zinc-900 border border-dashed border-zinc-700 flex items-center justify-center overflow-hidden shrink-0">
+              <img id="editIconPreview" src="" alt="顔アイコン" class="hidden w-full h-full object-cover">
+              <i id="editIconPlaceholder" class="fa-solid fa-user text-xl text-zinc-700"></i>
+            </div>
+            <div>
+              <label class="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
+                <i class="fa-regular fa-face-smile text-crimson"></i>
+                顔アイコン（一覧用）
+              </label>
+              <p class="text-[11px] text-zinc-500">未設定時は全身画像の上部を表示</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <label class="px-2.5 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer transition flex items-center gap-1.5">
+              <i class="fa-solid fa-upload"></i>
+              <span>選択</span>
+              <input type="file" id="editIconInput" accept="image/*" class="hidden">
+            </label>
+            <button type="button" id="btnRemoveIcon" class="hidden px-2 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/60 text-xs text-rose-300 transition">
+              削除
+            </button>
+          </div>
+        </div>
+
+        <!-- 全身イラスト・参照画像 -->
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-2">
+              <i class="fa-regular fa-image text-crimson"></i>
+              全身イラスト・参照画像
+            </label>
+            <div class="flex items-center gap-2">
+              <label class="px-3 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer transition flex items-center gap-1.5">
+                <i class="fa-solid fa-upload"></i>
+                <span>画像を選択</span>
+                <input type="file" id="editImageInput" accept="image/*" class="hidden">
+              </label>
+              <button type="button" id="btnRemoveImage" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/60 text-xs text-rose-300 transition">
+                削除
+              </button>
+            </div>
+          </div>
+          <div class="relative w-full h-52 rounded-lg bg-zinc-900 border border-dashed border-zinc-700 flex items-center justify-center overflow-hidden">
+            <img id="editImagePreview" src="" alt="キャラ参照画像" class="hidden w-full h-full object-contain">
+            <div id="editImagePlaceholder" class="text-center p-4">
+              <i class="fa-solid fa-palette text-3xl text-zinc-700 mb-2"></i>
+              <p class="text-xs text-zinc-500">全身のラフ画やカラーパレット画像をアップロードできます</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 基本情報 -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-zinc-400 mb-1.5">名前 <span class="text-crimson">*</span></label>
+          <input type="text" id="editName" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-zinc-400 mb-1.5">よみがな</label>
+          <input type="text" id="editFurigana" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-zinc-400 mb-1.5">学年</label>
+          <select id="editGrade" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white">
+            <option value="一年生">一年生</option>
+            <option value="二年生">二年生</option>
+            <option value="三年生">三年生</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-zinc-400 mb-1.5">役職・立ち位置</label>
+          <input type="text" id="editRole" placeholder="例：勉学部 副部長、主人公" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-zinc-400 mb-1.5">学年順位（数値）</label>
+          <input type="number" id="editRank" min="1" placeholder="例：1" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-zinc-400 mb-1.5">順位の補足メモ</label>
+          <input type="text" id="editRankNote" placeholder="例：1位（入学から一度も譲らず）" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white">
+        </div>
+      </div>
+
+      <!-- テーマカラー -->
+      <div>
+        <label class="block text-xs font-bold text-zinc-400 mb-1.5">イメージカラー（テーマカラー）</label>
+        <div class="flex items-center gap-3">
+          <input type="color" id="editThemeColor" class="w-10 h-10 rounded-lg bg-obsidian border border-zinc-700 cursor-pointer p-1">
+          <span id="editThemeColorText" class="text-xs font-mono text-zinc-400">#e11d48</span>
+          <button type="button" id="btnExtractColors" class="ml-auto px-3 py-1.5 rounded-lg bg-slateDark hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200 transition flex items-center gap-1.5" title="アップロードした画像から色を抽出">
+            <i class="fa-solid fa-eye-dropper text-crimson"></i>
+            <span>画像から色を抽出</span>
+          </button>
+        </div>
+        <!-- 抽出されたカラーパレット表示エリア -->
+        <div id="extractedPaletteContainer" class="hidden mt-3 p-3 rounded-lg bg-obsidian/80 border border-zinc-800">
+          <p class="text-[11px] text-zinc-400 mb-2">クリックしてイメージカラーに設定：</p>
+          <div id="extractedPalette" class="flex flex-wrap gap-2"></div>
+        </div>
+      </div>
+
+      <!-- 見た目 -->
+      <div>
+        <label class="block text-xs font-bold text-zinc-400 mb-1.5">外見・服装・特徴</label>
+        <textarea id="editAppearance" rows="4" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white leading-relaxed"></textarea>
+      </div>
+
+      <!-- 性格・設定 -->
+      <div>
+        <label class="block text-xs font-bold text-zinc-400 mb-1.5">性格・背景・設定メモ</label>
+        <textarea id="editPersonality" rows="3" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white leading-relaxed"></textarea>
+      </div>
+
+      <!-- 決め台詞・口調 -->
+      <div>
+        <label class="block text-xs font-bold text-zinc-400 mb-1.5">決め台詞・口調メモ</label>
+        <textarea id="editQuotes" rows="2" placeholder="罵倒セリフや一人称・二人称など" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white leading-relaxed"></textarea>
+      </div>
+
+      <!-- キャラデザ作業メモ -->
+      <div>
+        <label class="block text-xs font-bold text-zinc-400 mb-1.5">キャラデザ作業メモ</label>
+        <textarea id="editDesignNotes" rows="2" placeholder="塗り方、身長比、小物の資料メモなど" class="w-full px-3 py-2 rounded-lg bg-obsidian border border-zinc-700 focus:border-crimson focus:outline-none text-sm text-white leading-relaxed"></textarea>
+      </div>
+    </div>
+
+    <!-- ドロワーフッター -->
+    <div class="px-5 py-4 border-t border-zinc-800 bg-obsidian/80 flex items-center justify-between gap-3">
+      <button type="button" id="btnDeleteChar" class="px-3.5 py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/70 border border-rose-800/60 text-xs font-bold text-rose-300 transition flex items-center gap-1.5">
+        <i class="fa-regular fa-trash-can"></i>
+        <span>削除</span>
+      </button>
+      <div class="flex items-center gap-2">
+        <button type="button" id="btnCancelDrawer" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 transition">
+          キャンセル
+        </button>
+        <button type="button" id="btnSaveChar" class="px-5 py-2 rounded-xl bg-crimson hover:bg-rose-500 text-xs font-bold text-white shadow-lg shadow-rose-900/40 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-check"></i>
+          <span>変更を保存</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 確認モーダル -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slateDark border border-zinc-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl">
+      <h3 id="confirmTitle" class="text-base font-bold text-white mb-2">確認</h3>
+      <p id="confirmMessage" class="text-sm text-zinc-300 leading-relaxed mb-5"></p>
+      <div class="flex justify-end gap-2">
+        <button type="button" id="btnConfirmCancel" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 transition">キャンセル</button>
+        <button type="button" id="btnConfirmOk" class="px-4 py-2 rounded-xl bg-crimson hover:bg-rose-500 text-xs font-bold text-white transition">実行する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="fixed bottom-5 right-5 z-[70] pointer-events-none transition-all duration-300 opacity-100 translate-y-0">
+    <div class="bg-zinc-900 border border-zinc-700 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 text-sm font-medium">
+      <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400"></i>
+      <span id="toastMessage">HTMLコードをコピーしました！メモ帳やGitHubに貼り付けてください。</span>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'batou_gakuen_characters_v1';
+
+    const INITIAL_CHARACTERS = [
+      {
+        id: 'char-1',
+        name: '赤嶺 寧夏',
+        furigana: 'あかみね ねいか',
+        grade: '三年生',
+        role: '勉学部 名誉部長',
+        rank: 1,
+        rankNote: '1位（入学から一度も譲らず）',
+        appearance: '腰まで伸びたポニーテールと豊満なボディが特徴。',
+        personality: '勉学部の名誉部長。入学してから一度もテストの順位で学年一位の座を譲ったことがない。詳細設定は後日追加予定。',
+        quotes: '',
+        designNotes: '',
+        themeColor: '#e11d48',
+        imageData: '',
+        iconData: ''
+      },
+      {
+        id: 'char-2',
+        name: '屋良 志月',
+        furigana: 'やら しづき',
+        grade: '三年生',
+        role: '勉学部 副部長',
+        rank: 5,
+        rankNote: '5位',
+        appearance: '短い黒髪（ネイビーブラック #3d424e）から覗く耳に毎日形の違うピアス。シャツのボタンを上から二つ外し、上着を腰に巻き付けながら袖をまくって着崩している。半眼に細められた目つきで、冷たいというよりも怖いという印象を抱かせる女傑。',
+        personality: '見た目に反して、成績は学年五位で勉学部では副部長を務めている。詳細設定は後日追加予定。',
+        quotes: '',
+        designNotes: '【カラーパレット（イラスト抽出）】\n・髪：#3d424e（ネイビーブラック）\n・瞳：#4ab09c（エメラルドグリーン）\n・リボン：#9e2c2b（レッド）\n・腰巻きカーディガン：#d6c278（ベージュ）\n・スカート：#483a4a（ダークパープル）',
+        themeColor: '#4ab09c',
+        imageData: '',
+        iconData: ''
+      },
+      {
+        id: 'char-3',
+        name: '仙波 麻衣',
+        furigana: 'せんば まい',
+        grade: '二年生',
+        role: '未設定',
+        rank: 7,
+        rankNote: '7位',
+        appearance: '銀のメッシュが入ったロングヘアだが、髪を染めているのに軽いという感じはなく明るい印象。いつも右手首に複数のミサンガをつけている。',
+        personality: '詳細設定は後日追加予定。',
+        quotes: '',
+        designNotes: '',
+        themeColor: '#0ea5e9',
+        imageData: '',
+        iconData: ''
+      },
+      {
+        id: 'char-4',
+        name: '文月 夕',
+        furigana: 'ふみつき ゆう',
+        grade: '二年生',
+        role: '未設定',
+        rank: 3,
+        rankNote: '3位',
+        appearance: '黒髪のセミロング（日によって三つ編みにすることも）。いつも青いイヤホンで音楽を聴いている。本を読む時だけ伊達メガネを掛ける。',
+        personality: '伊達メガネは「スポーツする人が試合前に音楽を聴いたり水を飲むのと同じ」らしい。詳細設定は後日追加予定。',
+        quotes: '',
+        designNotes: '',
+        themeColor: '#2563eb',
+        imageData: '',
+        iconData: ''
+      },
+      {
+        id: 'char-5',
+        name: '初見 雛',
+        furigana: 'はつみ ひな',
+        grade: '一年生',
+        role: '未設定',
+        rank: 9,
+        rankNote: '9位',
+        appearance: '肩越しまで伸びた薄い金色（本人いわくオリーブアッシュ）の髪に緩いパーマを掛けている小動物系女子。髪型は気分でちょくちょく変える。',
+        personality: 'お調子者的な性格だが見た目や性格に似合わない上位を誇っている。詳細設定は後日追加予定。',
+        quotes: '',
+        designNotes: '',
+        themeColor: '#eab308',
+        imageData: '',
+        iconData: ''
+      },
+      {
+        id: 'char-6',
+        name: '加賀見 美心',
+        furigana: 'かがみ みここ',
+        grade: '一年生',
+        role: '未設定',
+        rank: 2,
+        rankNote: '2位',
+        appearance: '胸辺りまで届いているブラウンの髪を縦ロールに巻いている。いかにも世間知らずのお嬢様然とした雰囲気。',
+        personality: 'クラスではマスコットのように扱われている。詳細設定は後日追加予定。',
+        quotes: '',
+        designNotes: '',
+        themeColor: '#f472b6',
+        imageData: '',
+        iconData: ''
+      },
+      {
+        id: 'char-7',
+        name: '御厨 燦太',
+        furigana: 'みくりや さんた',
+        grade: '二年生',
+        role: '主人公',
+        rank: 352,
+        rankNote: '352位 / 400人',
+        appearance: '外見は大目に見ても中の下。学年が上がってから眼鏡をコンタクトに変え、髪も染めてセットするようになって良く言って中の上程度。',
+        personality: '劣等生とはギリギリ言われないが良くもない一般人。才媛達と話すことすら烏滸がましいと思っている。詳細設定は後日追加予定。',
+        quotes: '',
+        designNotes: '',
+        themeColor: '#64748b',
+        imageData: '',
+        iconData: ''
+      }
+    ];
+
+    let characters = [];
+    let currentFilterGrade = 'all';
+    let currentSearch = '';
+    let currentSort = 'gradeDesc';
+    let activeEditId = null;
+    let tempImageData = '';
+    let tempIconData = '';
+    let confirmCallback = null;
+
+    const gridEl = document.getElementById('characterGrid');
+    const emptyStateEl = document.getElementById('emptyState');
+    const visibleCountEl = document.getElementById('visibleCount');
+    const totalCountEl = document.getElementById('totalCount');
+    const searchInput = document.getElementById('searchInput');
+    const sortSelect = document.getElementById('sortSelect');
+    const drawerBackdrop = document.getElementById('drawerBackdrop');
+    const detailDrawer = document.getElementById('detailDrawer');
+
+    function loadCharacters() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            characters = parsed;
+            return;
+          }
+        }
+      } catch (e) {
+        console.error('データ読み込みエラー:', e);
+      }
+      characters = JSON.parse(JSON.stringify(INITIAL_CHARACTERS));
+      saveToStorage();
+    }
+
+    function saveToStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(characters));
+        const now = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        document.getElementById('saveStatus').textContent = `自動保存済み (${now})`;
+      } catch (e) {
+        console.error('保存エラー:', e);
+        showToast('容量不足などでブラウザ保存に失敗しました。', 'error');
+      }
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function showToast(message, type = 'success') {
+      const toast = document.getElementById('toast');
+      const toastMsg = document.getElementById('toastMessage');
+      const toastIcon = document.getElementById('toastIcon');
+
+      toastMsg.textContent = message;
+      toastIcon.className = type === 'error'
+        ? 'fa-solid fa-circle-exclamation text-rose-400'
+        : 'fa-solid fa-circle-check text-emerald-400';
+
+      toast.classList.remove('opacity-0', 'translate-y-4');
+      toast.classList.add('opacity-100', 'translate-y-0');
+
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', 'translate-y-4');
+      }, 2600);
+    }
+
+    function showConfirm(title, message, onOk) {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmMessage').textContent = message;
+      confirmCallback = onOk;
+      document.getElementById('confirmModal').classList.remove('hidden');
+    }
+
+    function gradeOrder(grade) {
+      if (grade === '一年生') return 1;
+      if (grade === '二年生') return 2;
+      if (grade === '三年生') return 3;
+      return 0;
+    }
+
+    function renderGrid() {
+      const q = currentSearch.trim().toLowerCase();
+
+      let filtered = characters.filter(c => {
+        if (currentFilterGrade !== 'all' && c.grade !== currentFilterGrade) return false;
+        if (!q) return true;
+        const target = [c.name, c.furigana, c.grade, c.role, c.appearance, c.personality, c.quotes, c.designNotes]
+          .join(' ')
+          .toLowerCase();
+        return target.includes(q);
+      });
+
+      filtered.sort((a, b) => {
+        if (currentSort === 'rankAsc') return (a.rank || 9999) - (b.rank || 9999);
+        if (currentSort === 'rankDesc') return (b.rank || 0) - (a.rank || 0);
+        if (currentSort === 'gradeAsc') return gradeOrder(a.grade) - gradeOrder(b.grade);
+        if (currentSort === 'gradeDesc') return gradeOrder(b.grade) - gradeOrder(a.grade);
+        if (currentSort === 'nameAsc') return (a.furigana || a.name).localeCompare(b.furigana || b.name, 'ja');
+        if (currentSort === 'nameDesc') return (b.furigana || b.name).localeCompare(a.furigana || a.name, 'ja');
+        return 0;
+      });
+
+      totalCountEl.textContent = characters.length;
+      visibleCountEl.textContent = filtered.length;
+
+      if (filtered.length === 0) {
+        gridEl.innerHTML = '';
+        emptyStateEl.classList.remove('hidden');
+        return;
+      }
+
+      emptyStateEl.classList.add('hidden');
+
+      gridEl.innerHTML = filtered.map(c => {
+        const color = c.themeColor || '#e11d48';
+        const rankLabel = c.rankNote || (c.rank && c.rank < 9000 ? `${c.rank}位` : '順位未設定');
+        const gradeBadgeClass = c.grade === '一年生'
+          ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800/60'
+          : c.grade === '二年生'
+            ? 'bg-sky-950/70 text-sky-300 border-sky-800/60'
+            : 'bg-purple-950/70 text-purple-300 border-purple-800/60';
+        const iconSrc = c.iconData || c.imageData;
+        const imageBlock = iconSrc
+          ? `<img src="${iconSrc}" alt="${escapeHtml(c.name)}" class="w-16 h-16 rounded-xl object-cover ${c.iconData ? 'object-center' : 'object-top'} border border-zinc-700 shrink-0">`
+          : `<div class="w-16 h-16 rounded-xl flex items-center justify-center shrink-0 border border-zinc-700/80 text-xl font-black text-white/90" style="background: linear-gradient(135deg, ${color}33, ${color}88);">
+               ${escapeHtml((c.name || '?').slice(0, 1))}
+             </div>`;
+
+        return `
+          <article data-id="${escapeHtml(c.id)}" class="char-card group bg-slateDark hover:bg-[#1c1c26] border border-zinc-800 hover:border-zinc-600 rounded-2xl p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col gap-3 shadow-md hover:shadow-xl">
+            <div class="flex items-start gap-3.5">
+              ${imageBlock}
+              <div class="flex-1 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${gradeBadgeClass}">
+                    ${escapeHtml(c.grade)}
+                  </span>
+                  <span class="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700/80 text-[10px] font-medium text-amber-300 truncate max-w-[140px]">
+                    <i class="fa-solid fa-crown mr-1 text-[9px]"></i>${escapeHtml(rankLabel)}
+                  </span>
+                </div>
+                <h3 class="text-base sm:text-lg font-black text-white group-hover:text-rose-200 transition truncate">${escapeHtml(c.name)}</h3>
+                <p class="text-[11px] text-zinc-400 truncate">${escapeHtml(c.furigana || 'よみがな未設定')}</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs text-zinc-300 bg-obsidian/60 border border-zinc-800/80 rounded-lg px-3 py-1.5">
+              <i class="fa-solid fa-id-badge text-zinc-500"></i>
+              <span class="truncate font-medium">${escapeHtml(c.role || '未設定')}</span>
+            </div>
+
+            <p class="text-xs text-zinc-400 leading-relaxed line-clamp-3 flex-1">
+              ${escapeHtml(c.appearance || c.personality || '詳細情報未入力')}
+            </p>
+
+            <div class="flex items-center justify-between pt-2 border-t border-zinc-800/70">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background-color: ${color};"></span>
+                <span class="text-[10px] font-mono text-zinc-500">${escapeHtml(color)}</span>
+              </div>
+              <span class="text-xs font-bold text-zinc-400 group-hover:text-crimson transition flex items-center gap-1">
+                <span>編集・詳細</span>
+                <i class="fa-solid fa-chevron-right text-[10px]"></i>
+              </span>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      document.querySelectorAll('.char-card').forEach(card => {
+        card.addEventListener('click', () => {
+          openDrawer(card.dataset.id);
+        });
+      });
+    }
+
+    function updateImagePreview(src) {
+      const img = document.getElementById('editImagePreview');
+      const placeholder = document.getElementById('editImagePlaceholder');
+      const removeBtn = document.getElementById('btnRemoveImage');
+
+      if (src) {
+        img.src = src;
+        img.classList.remove('hidden');
+        placeholder.classList.add('hidden');
+        removeBtn.classList.remove('hidden');
+      } else {
+        img.src = '';
+        img.classList.add('hidden');
+        placeholder.classList.remove('hidden');
+        removeBtn.classList.add('hidden');
+      }
+    }
+
+    function updateIconPreview(src) {
+      const img = document.getElementById('editIconPreview');
+      const placeholder = document.getElementById('editIconPlaceholder');
+      const removeBtn = document.getElementById('btnRemoveIcon');
+
+      if (src) {
+        img.src = src;
+        img.classList.remove('hidden');
+        placeholder.classList.add('hidden');
+        removeBtn.classList.remove('hidden');
+      } else {
+        img.src = '';
+        img.classList.add('hidden');
+        placeholder.classList.remove('hidden');
+        removeBtn.classList.add('hidden');
+      }
+    }
+
+    function openDrawer(id) {
+      const char = characters.find(c => c.id === id);
+      if (!char) return;
+
+      activeEditId = id;
+      tempImageData = char.imageData || '';
+      tempIconData = char.iconData || '';
+
+      document.getElementById('editName').value = char.name || '';
+      document.getElementById('editFurigana').value = char.furigana || '';
+      document.getElementById('editGrade').value = char.grade || '二年生';
+      document.getElementById('editRole').value = char.role || '';
+      document.getElementById('editRank').value = char.rank && char.rank < 9000 ? char.rank : '';
+      document.getElementById('editRankNote').value = char.rankNote || '';
+      document.getElementById('editThemeColor').value = char.themeColor || '#e11d48';
+      document.getElementById('editThemeColorText').textContent = char.themeColor || '#e11d48';
+      document.getElementById('drawerColorDot').style.backgroundColor = char.themeColor || '#e11d48';
+      document.getElementById('editAppearance').value = char.appearance || '';
+      document.getElementById('editPersonality').value = char.personality || '';
+      document.getElementById('editQuotes').value = char.quotes || '';
+      document.getElementById('editDesignNotes').value = char.designNotes || '';
+      document.getElementById('extractedPaletteContainer').classList.add('hidden');
+
+      updateImagePreview(tempImageData);
+      updateIconPreview(tempIconData);
+
+      drawerBackdrop.classList.remove('hidden');
+      requestAnimationFrame(() => {
+        detailDrawer.classList.remove('translate-x-full');
+      });
+    }
+
+    function closeDrawer() {
+      detailDrawer.classList.add('translate-x-full');
+      setTimeout(() => {
+        drawerBackdrop.classList.add('hidden');
+        activeEditId = null;
+      }, 280);
+    }
+
+    function saveCurrentCharacter() {
+      const name = document.getElementById('editName').value.trim();
+      if (!name) {
+        showToast('名前は必須項目です。', 'error');
+        return;
+      }
+
+      const idx = characters.findIndex(c => c.id === activeEditId);
+      if (idx === -1) return;
+
+      const rankVal = document.getElementById('editRank').value;
+      characters[idx] = {
+        ...characters[idx],
+        name,
+        furigana: document.getElementById('editFurigana').value.trim(),
+        grade: document.getElementById('editGrade').value,
+        role: document.getElementById('editRole').value.trim() || '未設定',
+        rank: rankVal ? Number(rankVal) : 9999,
+        rankNote: document.getElementById('editRankNote').value.trim(),
+        themeColor: document.getElementById('editThemeColor').value,
+        appearance: document.getElementById('editAppearance').value.trim(),
+        personality: document.getElementById('editPersonality').value.trim(),
+        quotes: document.getElementById('editQuotes').value.trim(),
+        designNotes: document.getElementById('editDesignNotes').value.trim(),
+        imageData: tempImageData,
+        iconData: tempIconData
+      };
+
+      saveToStorage();
+      renderGrid();
+      closeDrawer();
+      showToast(`「${name}」の変更を保存しました！`);
+    }
+
+    function addNewCharacter() {
+      const newId = 'char-' + Date.now();
+      const newChar = {
+        id: newId,
+        name: '新規キャラクター',
+        furigana: 'しんききゃらくたー',
+        grade: '二年生',
+        role: '未設定',
+        rank: 999,
+        rankNote: '順位未設定',
+        appearance: '',
+        personality: '',
+        quotes: '',
+        designNotes: '',
+        themeColor: '#e11d48',
+        imageData: '',
+        iconData: ''
+      };
+      characters.unshift(newChar);
+      saveToStorage();
+      renderGrid();
+      openDrawer(newId);
+    }
+
+    function setupEvents() {
+      searchInput.addEventListener('input', (e) => {
+        currentSearch = e.target.value;
+        renderGrid();
+      });
+
+      document.querySelectorAll('.grade-filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentFilterGrade = btn.dataset.grade;
+          document.querySelectorAll('.grade-filter-btn').forEach(b => {
+            b.className = 'grade-filter-btn px-3 py-1 rounded-lg text-xs font-medium text-zinc-400 hover:text-white transition';
+          });
+          btn.className = 'grade-filter-btn px-3 py-1 rounded-lg text-xs font-bold transition bg-crimson text-white';
+          renderGrid();
+        });
+      });
+
+      sortSelect.addEventListener('change', (e) => {
+        currentSort = e.target.value;
+        renderGrid();
+      });
+
+      document.getElementById('btnAddChar').addEventListener('click', addNewCharacter);
+
+      document.getElementById('btnCloseDrawer').addEventListener('click', closeDrawer);
+      document.getElementById('btnCancelDrawer').addEventListener('click', closeDrawer);
+      drawerBackdrop.addEventListener('click', closeDrawer);
+
+      document.getElementById('btnSaveChar').addEventListener('click', saveCurrentCharacter);
+
+      document.getElementById('btnDeleteChar').addEventListener('click', () => {
+        const char = characters.find(c => c.id === activeEditId);
+        if (!char) return;
+        showConfirm(
+          'キャラクター削除',
+          `「${char.name}」を削除しますか？この操作は元に戻せません。`,
+          () => {
+            characters = characters.filter(c => c.id !== activeEditId);
+            saveToStorage();
+            renderGrid();
+            closeDrawer();
+            showToast(`「${char.name}」を削除しました。`);
+          }
+        );
+      });
+
+      document.getElementById('editThemeColor').addEventListener('input', (e) => {
+        document.getElementById('editThemeColorText').textContent = e.target.value;
+        document.getElementById('drawerColorDot').style.backgroundColor = e.target.value;
+      });
+
+      document.getElementById('btnExtractColors').addEventListener('click', () => {
+        if (!tempImageData) {
+          showToast('先にラフ・参照画像をアップロードしてください。', 'error');
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          const maxDim = 64;
+          const scale = Math.min(maxDim / img.width, maxDim / img.height, 1);
+          canvas.width = Math.max(1, Math.floor(img.width * scale));
+          canvas.height = Math.max(1, Math.floor(img.height * scale));
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          const colorCounts = {};
+          for (let i = 0; i < data.length; i += 4) {
+            const a = data[i + 3];
+            if (a < 128) continue;
+            const r = Math.round(data[i] / 24) * 24;
+            const g = Math.round(data[i + 1] / 24) * 24;
+            const b = Math.round(data[i + 2] / 24) * 24;
+            const hex = '#' + [r, g, b].map(v => Math.min(255, v).toString(16).padStart(2, '0')).join('');
+            colorCounts[hex] = (colorCounts[hex] || 0) + 1;
+          }
+
+          const topColors = Object.entries(colorCounts)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 10)
+            .map(entry => entry[0]);
+
+          const paletteEl = document.getElementById('extractedPalette');
+          paletteEl.innerHTML = topColors.map(hex => `
+            <button type="button" data-hex="${hex}" class="palette-swatch group flex items-center gap-1.5 px-2 py-1 rounded-md bg-slateDark border border-zinc-700 hover:border-white transition text-[10px] font-mono text-zinc-300">
+              <span class="w-4 h-4 rounded-sm border border-white/20" style="background-color: ${hex};"></span>
+              <span>${hex}</span>
+            </button>
+          `).join('');
+
+          document.getElementById('extractedPaletteContainer').classList.remove('hidden');
+
+          paletteEl.querySelectorAll('.palette-swatch').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const hex = btn.dataset.hex;
+              document.getElementById('editThemeColor').value = hex;
+              document.getElementById('editThemeColorText').textContent = hex;
+              document.getElementById('drawerColorDot').style.backgroundColor = hex;
+              showToast(`イメージカラーを ${hex} に設定しました！`);
+            });
+          });
+        };
+        img.src = tempImageData;
+      });
+
+      document.getElementById('editIconInput').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+          showToast('画像ファイルを選択してください。', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          tempIconData = ev.target.result;
+          updateIconPreview(tempIconData);
+          showToast('顔アイコンを読み込みました。「変更を保存」で確定します。');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      });
+
+      document.getElementById('btnRemoveIcon').addEventListener('click', () => {
+        tempIconData = '';
+        updateIconPreview('');
+      });
+
+      document.getElementById('editImageInput').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+          showToast('画像ファイルを選択してください。', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          tempImageData = ev.target.result;
+          updateImagePreview(tempImageData);
+          showToast('画像を読み込みました。「変更を保存」で確定します。');
+        };
+        reader.readAsDataURL(file);
+        e.target.value = '';
+      });
+
+      document.getElementById('btnRemoveImage').addEventListener('click', () => {
+        tempImageData = '';
+        updateImagePreview('');
+      });
+
+      document.getElementById('btnConfirmCancel').addEventListener('click', () => {
+        document.getElementById('confirmModal').classList.add('hidden');
+        confirmCallback = null;
+      });
+      document.getElementById('btnConfirmOk').addEventListener('click', () => {
+        document.getElementById('confirmModal').classList.add('hidden');
+        if (typeof confirmCallback === 'function') {
+          confirmCallback();
+        }
+        confirmCallback = null;
+      });
+
+      document.getElementById('btnExport').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(characters, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'batou_gakuen_characters.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('JSONファイルを書き出しました。');
+      });
+
+      document.getElementById('inputImport').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (!Array.isArray(parsed)) throw new Error('Invalid format');
+            showConfirm(
+              'データの読み込み',
+              `${parsed.length}件のキャラクターデータを読み込み、現在のデータを置き換えますか？`,
+              () => {
+                characters = parsed;
+                saveToStorage();
+                renderGrid();
+                showToast('データを読み込みました！');
+              }
+            );
+          } catch (err) {
+            showToast('JSONファイルの形式が正しくありません。', 'error');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
+      document.getElementById('btnReset').addEventListener('click', () => {
+        showConfirm(
+          '初期データにリセット',
+          'すべての編集内容・追加キャラを削除し、初期の7名のデータに戻しますか？',
+          () => {
+            characters = JSON.parse(JSON.stringify(INITIAL_CHARACTERS));
+            saveToStorage();
+            renderGrid();
+            showToast('初期データ（7名）にリセットしました。');
+          }
+        );
+      });
+
+      // HTML全文コピー（iFrame制限を考慮して execCommand を優先）
+      document.getElementById('btnCopyHtml').addEventListener('click', () => {
+        const htmlSource = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        let copied = false;
+
+        try {
+          const textarea = document.createElement('textarea');
+          textarea.value = htmlSource;
+          textarea.setAttribute('readonly', '');
+          textarea.style.position = 'fixed';
+          textarea.style.top = '-9999px';
+          textarea.style.left = '-9999px';
+          document.body.appendChild(textarea);
+          textarea.select();
+          textarea.setSelectionRange(0, textarea.value.length);
+          copied = document.execCommand('copy');
+          document.body.removeChild(textarea);
+        } catch (err) {
+          copied = false;
+        }
+
+        if (copied) {
+          showToast('HTMLコードをコピーしました！メモ帳やGitHubに貼り付けてください。');
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(htmlSource)
+            .then(() => showToast('HTMLコードをコピーしました！'))
+            .catch(() => showToast('コピーに失敗しました。エディタ側から手動でコピーしてください。', 'error'));
+        } else {
+          showToast('コピーに失敗しました。エディタ側から手動でコピーしてください。', 'error');
+        }
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      sortSelect.value = currentSort;
+      loadCharacters();
+      setupEvents();
+      renderGrid();
+    });
+  </script>
+
+</body></html>
